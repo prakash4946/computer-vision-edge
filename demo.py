@@ -7,7 +7,8 @@ from pathlib import Path
 
 from src.data import CLASSES, make_dataset, train_test_split
 from src.model import (ConvMLPClassifier, apply_int8, apply_pruning,
-                       measure_latency_ms, model_size_bytes)
+                       measure_latency_ms, model_size_bytes,
+                       prune_and_finetune)
 
 
 def variant_row(name, model, X_test, y_test, bytes_per_weight, sparse):
@@ -34,8 +35,12 @@ def main() -> None:
         variant_row("pruned 50%", apply_pruning(model, 0.50), X_test, y_test, 4, True),
         variant_row("pruned 75%", apply_pruning(model, 0.75), X_test, y_test, 4, True),
         variant_row("pruned 90%", apply_pruning(model, 0.90), X_test, y_test, 4, True),
-        variant_row("pruned 75% + int8",
-                    apply_int8(apply_pruning(model, 0.75)), X_test, y_test, 1, True),
+        variant_row("pruned 75% + fine-tuned",
+                    prune_and_finetune(model, 0.75, X_train, y_train),
+                    X_test, y_test, 4, True),
+        variant_row("pruned 75% + fine-tuned + int8",
+                    apply_int8(prune_and_finetune(model, 0.75, X_train, y_train)),
+                    X_test, y_test, 1, True),
     ]
     for row in rows:
         print(row)

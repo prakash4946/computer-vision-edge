@@ -14,42 +14,49 @@
       "test_accuracy": 0.935,
       "model_size_kb": 99.55,
       "nonzero_weights": 25344,
-      "latency_ms_per_image": 0.0941
+      "latency_ms_per_image": 0.077
     },
     {
       "variant": "int8 weights",
       "test_accuracy": 0.9367,
       "model_size_kb": 25.3,
       "nonzero_weights": 24844,
-      "latency_ms_per_image": 0.0996
+      "latency_ms_per_image": 0.0764
     },
     {
       "variant": "pruned 50%",
       "test_accuracy": 0.8717,
       "model_size_kb": 99.55,
       "nonzero_weights": 12672,
-      "latency_ms_per_image": 0.0933
+      "latency_ms_per_image": 0.0919
     },
     {
       "variant": "pruned 75%",
       "test_accuracy": 0.73,
       "model_size_kb": 50.05,
       "nonzero_weights": 6336,
-      "latency_ms_per_image": 0.0936
+      "latency_ms_per_image": 0.0938
     },
     {
       "variant": "pruned 90%",
       "test_accuracy": 0.5717,
       "model_size_kb": 20.35,
       "nonzero_weights": 2535,
-      "latency_ms_per_image": 0.118
+      "latency_ms_per_image": 0.0924
     },
     {
-      "variant": "pruned 75% + int8",
-      "test_accuracy": 0.7283,
+      "variant": "pruned 75% + fine-tuned",
+      "test_accuracy": 0.9317,
+      "model_size_kb": 50.05,
+      "nonzero_weights": 6336,
+      "latency_ms_per_image": 0.1032
+    },
+    {
+      "variant": "pruned 75% + fine-tuned + int8",
+      "test_accuracy": 0.93,
       "model_size_kb": 31.48,
       "nonzero_weights": 6336,
-      "latency_ms_per_image": 0.1046
+      "latency_ms_per_image": 0.1251
     }
   ],
   "note": "Latency is dense numpy inference on this machine; pruning shrinks storage but does not speed up dense matmul without sparse kernels, and int8 here is weight-only (dequantised before compute), so latency is expected to stay flat."

@@ -82,7 +82,9 @@ class ConvMLPClassifier:
         return float(np.mean(self.predict(images) == labels))
 
     def fit(self, images, labels, epochs: int = 40, lr: float = 0.003,
-            batch: int = 128, seed: int = 6) -> list[float]:
+            batch: int = 128, seed: int = 6, masks=None) -> list[float]:
+        """Train the MLP head. `masks`=(mask_W1, mask_W2) freezes pruned
+        weights at zero, enabling prune-then-fine-tune."""
         feats = self.features(images)
         rng = np.random.default_rng(seed)
         params = [self.W1, self.b1, self.W2, self.b2]
@@ -112,6 +114,9 @@ class ConvMLPClassifier:
                     m_hat = m[i] / (1 - 0.9 ** step)
                     v_hat = v[i] / (1 - 0.999 ** step)
                     params[i] -= lr * m_hat / (np.sqrt(v_hat) + 1e-8)
+                if masks is not None:
+                    params[0] *= masks[0]
+                    params[2] *= masks[1]
                 self.W1, self.b1, self.W2, self.b2 = params
             losses.append(epoch_loss / len(labels))
         return losses
@@ -177,3 +182,14 @@ def measure_latency_ms(model: ConvMLPClassifier, images, repeats: int = 5) -> fl
         model.predict(images)
     elapsed = time.perf_counter() - start
     return elapsed / (repeats * len(images)) * 1000
+
+
+def prune_and_finetune(model: ConvMLPClassifier, sparsity: float,
+                       images, labels, epochs: int = 15) -> ConvMLPClassifier:
+    """Magnitude-prune, then fine-tune surviving weights with the pruned
+    weights masked to zero -- the standard way to recover accuracy."""
+    pruned = apply_pruning(model, sparsity)
+    masks = ((pruned.W1 != 0).astype(np.float32),
+             (pruned.W2 != 0).astype(np.float32))
+    pruned.fit(images, labels, epochs=epochs, lr=0.0015, masks=masks)
+    return pruned
