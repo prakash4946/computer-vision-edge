@@ -49,5 +49,31 @@ class TestTraining(unittest.TestCase):
         self.assertGreater(model.accuracy(X, y), 0.85)
 
 
+class TestInputValidation(unittest.TestCase):
+    def test_predict_rejects_wrong_shape_and_non_finite(self):
+        model = ConvMLPClassifier()
+        with self.assertRaisesRegex(ValueError, "16, 16"):
+            model.predict(np.zeros((2, 8, 8), np.float32))
+        bad = np.zeros((1, 16, 16), np.float32); bad[0, 0, 0] = np.nan
+        with self.assertRaisesRegex(ValueError, "finite"):
+            model.predict(bad)
+
+    def test_constructor_and_training_bounds(self):
+        with self.assertRaises(ValueError):
+            ConvMLPClassifier(hidden=10**9)
+        model = ConvMLPClassifier()
+        X = np.zeros((4, 16, 16), np.float32)
+        with self.assertRaisesRegex(ValueError, "labels"):
+            model.fit(X, np.array([0, 1, 2, 99]), epochs=1)
+        with self.assertRaisesRegex(ValueError, "batch"):
+            model.fit(X, np.array([0, 1, 2, 3]), epochs=1, batch=0)
+
+    def test_quantize_rejects_non_finite(self):
+        with self.assertRaises(ValueError):
+            quantize_int8(np.array([np.inf]))
+        with self.assertRaises(ValueError):
+            dequantize(np.array([1], np.int8), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
