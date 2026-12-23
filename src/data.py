@@ -15,6 +15,8 @@ SIZE = 16
 
 
 def draw_shape(label: int, rng: np.random.Generator) -> np.ndarray:
+    if label not in range(len(CLASSES)):
+        raise ValueError(f"label must be in [0, {len(CLASSES)})")
     yy, xx = np.mgrid[0:SIZE, 0:SIZE]
     cx, cy = rng.uniform(5, 11, size=2)
     r = rng.uniform(3.0, 5.5)
@@ -37,6 +39,9 @@ def draw_shape(label: int, rng: np.random.Generator) -> np.ndarray:
 
 
 def make_dataset(n_per_class: int = 600, seed: int = 21):
+    if (not isinstance(n_per_class, int) or isinstance(n_per_class, bool)
+            or not 1 <= n_per_class <= 100_000):
+        raise ValueError("n_per_class must be an integer in [1, 100000]")
     rng = np.random.default_rng(seed)
     X, y = [], []
     for label in range(len(CLASSES)):
@@ -49,6 +54,10 @@ def make_dataset(n_per_class: int = 600, seed: int = 21):
 
 
 def train_test_split(X, y, test_fraction: float = 0.25, seed: int = 4):
+    if len(X) != len(y) or len(y) < 2:
+        raise ValueError("X and y must be aligned with at least 2 rows")
+    if not np.isfinite(test_fraction) or not 0 < test_fraction < 1:
+        raise ValueError("test_fraction must be in (0, 1)")
     rng = np.random.default_rng(seed)
     idx = rng.permutation(len(y))
     n_test = int(len(y) * test_fraction)

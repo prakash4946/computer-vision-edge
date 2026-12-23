@@ -22,8 +22,37 @@ import time
 import numpy as np
 
 
+MAX_BATCH = 100_000
+MAX_DIM = 4_096
+
+
+def _check_dim(value, name):
+    if (not isinstance(value, int) or isinstance(value, bool)
+            or not 1 <= value <= MAX_DIM):
+        raise ValueError(f"{name} must be an integer in [1, {MAX_DIM}]")
+
+
+def _finite_array(values, name):
+    try:
+        arr = np.asarray(values, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be numeric") from exc
+    if arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be non-empty and finite")
+    return arr
+
+
 def conv2d_im2col(images: np.ndarray, filters: np.ndarray) -> np.ndarray:
     """Valid 3x3 convolution. images (N,H,W), filters (F,3,3) -> (N,F,H-2,W-2)."""
+    images = _finite_array(images, "images")
+    filters = _finite_array(filters, "filters")
+    if images.ndim != 3 or images.shape[0] > MAX_BATCH \
+            or min(images.shape[1:]) < 3:
+        raise ValueError("images must have shape (N, H, W) with H, W >= 3 "
+                         f"and N <= {MAX_BATCH}")
+    if filters.ndim != 3 or filters.shape[1:] != (3, 3) \
+            or filters.shape[0] > MAX_DIM:
+        raise ValueError("filters must have shape (F, 3, 3)")
     n, h, w = images.shape
     f = filters.shape[0]
     cols = np.stack([images[:, i:i + h - 2, j:j + w - 2]
@@ -33,6 +62,9 @@ def conv2d_im2col(images: np.ndarray, filters: np.ndarray) -> np.ndarray:
 
 
 def maxpool2x2(x: np.ndarray) -> np.ndarray:
+    x = _finite_array(x, "x")
+    if x.ndim != 4 or x.shape[2] % 2 or x.shape[3] % 2:
+        raise ValueError("x must have shape (N, F, even H, even W)")
     n, f, h, w = x.shape
     return x.reshape(n, f, h // 2, 2, w // 2, 2).max(axis=(3, 5))
 
@@ -53,6 +85,9 @@ def default_filters() -> np.ndarray:
 
 class ConvMLPClassifier:
     def __init__(self, n_classes: int = 4, hidden: int = 64, seed: int = 8):
+        _check_dim(n_classes, "n_classes")
+        _check_dim(hidden, "hidden")
+        self.n_classes = n_classes
         self.filters = default_filters()
         # 16x16 -> conv 14x14 -> pool 7x7, 8 filters => 392 features
         self.feature_dim = 8 * 7 * 7
@@ -65,6 +100,11 @@ class ConvMLPClassifier:
         self.b2 = np.zeros(n_classes, np.float32)
 
     def features(self, images: np.ndarray) -> np.ndarray:
+        images = _finite_array(images, "images")
+        if images.ndim != 3 or images.shape[1:] != (16, 16) \
+                or images.shape[0] > MAX_BATCH:
+            raise ValueError("images must have shape (N, 16, 16) with "
+                             f"N <= {MAX_BATCH}")
         conv = np.maximum(conv2d_im2col(images, self.filters), 0)
         pooled = maxpool2x2(conv)
         return pooled.reshape(len(images), -1)
@@ -85,6 +125,22 @@ class ConvMLPClassifier:
             batch: int = 128, seed: int = 6, masks=None) -> list[float]:
         """Train the MLP head. `masks`=(mask_W1, mask_W2) freezes pruned
         weights at zero, enabling prune-then-fine-tune."""
+        if (not isinstance(epochs, int) or isinstance(epochs, bool)
+                or not 1 <= epochs <= 10_000):
+            raise ValueError("epochs must be an integer in [1, 10000]")
+        if (not isinstance(batch, int) or isinstance(batch, bool)
+                or not 1 <= batch <= MAX_BATCH):
+            raise ValueError(f"batch must be an integer in [1, {MAX_BATCH}]")
+        if not np.isfinite(lr) or lr <= 0:
+            raise ValueError("lr must be finite and positive")
+        labels = np.asarray(labels)
+        if labels.ndim != 1 or len(labels) != len(images) or len(labels) == 0 \
+                or not np.all(np.isfinite(labels.astype(float))) \
+                or labels.min() < 0 or labels.max() >= self.n_classes \
+                or not np.all(labels == labels.astype(int)):
+            raise ValueError("labels must be integer class ids aligned "
+                             "with images")
+        labels = labels.astype(int)
         feats = self.features(images)
         rng = np.random.default_rng(seed)
         params = [self.W1, self.b1, self.W2, self.b2]
@@ -130,13 +186,16 @@ class ConvMLPClassifier:
 
 def quantize_int8(w: np.ndarray):
     """Symmetric per-tensor int8 quantisation. Returns (int8 array, scale)."""
+    w = _finite_array(w, "w")
     scale = float(np.max(np.abs(w))) / 127.0 if np.max(np.abs(w)) > 0 else 1.0
     q = np.clip(np.round(w / scale), -127, 127).astype(np.int8)
     return q, scale
 
 
 def dequantize(q: np.ndarray, scale: float) -> np.ndarray:
-    return (q.astype(np.float32) * scale)
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("scale must be finite and positive")
+    return (np.asarray(q).astype(np.float32) * scale)
 
 
 def apply_int8(model: ConvMLPClassifier) -> ConvMLPClassifier:
@@ -165,6 +224,7 @@ def model_size_bytes(model: ConvMLPClassifier, bytes_per_weight: int = 4,
                      sparse: bool = False) -> int:
     """Stored size: weights (+4-byte index per nonzero if sparse) + biases
     + fixed conv filters (fp32)."""
+    _check_dim(bytes_per_weight, "bytes_per_weight")
     total = model.filters.size * 4 + (model.b1.size + model.b2.size) * 4
     for w in model.weights():
         if sparse:
@@ -176,6 +236,9 @@ def model_size_bytes(model: ConvMLPClassifier, bytes_per_weight: int = 4,
 
 def measure_latency_ms(model: ConvMLPClassifier, images, repeats: int = 5) -> float:
     """Mean per-image inference latency, measured on this machine."""
+    if (not isinstance(repeats, int) or isinstance(repeats, bool)
+            or not 1 <= repeats <= 1_000):
+        raise ValueError("repeats must be an integer in [1, 1000]")
     model.predict(images[:32])  # warm-up
     start = time.perf_counter()
     for _ in range(repeats):
